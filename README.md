@@ -77,7 +77,7 @@ Issues and pull requests are welcome. The full source is here to read, build, an
 
 ## Support
 
-Kite doesn't sell what you browse. Development is funded by the people who use it — you can support it on [Patreon](https://www.patreon.com/cw/KiteBrowser).
+Kite doesn't sell what you browse. Development is funded by the people who use it — you can support it on [GitHub Sponsors](https://github.com/sponsors/FrancisOtieno-Hub) or [Patreon](https://www.patreon.com/cw/KiteBrowser).
 
 ## License
 

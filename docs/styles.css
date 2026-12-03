@@ -406,3 +406,6 @@ footer {
   .logo-mark { animation: none; }
   html { scroll-behavior: auto; }
 }
+
+.support-inner .btn + .btn { margin-left: 12px; }
+@media (max-width: 480px) { .support-inner .btn + .btn { margin: 12px 0 0; } .support-inner .btn { display: block; } }
