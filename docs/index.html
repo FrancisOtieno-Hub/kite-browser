@@ -114,7 +114,7 @@
 </section>
 
 <section class="download" id="download">
-  <span class="version-chip">v0.1.3</span>
+  <span class="version-chip" id="version-chip">v0.1.3</span>
   <h2>Take it for a flight</h2>
   <p>Free, open source, and built to be read. Grab the installer that matches how you like to install things.</p>
   <div class="cta-row">
@@ -153,5 +153,22 @@
   window.scrollTo(0, 0);
 </script>
 
+<script>
+  // The version chip follows the newest release: from releases.json on this site (written by the
+  // "Add fixed-name installers" workflow), or the GitHub API if that file is missing. If both fail, the typed text stays.
+  (function () {
+    var chip = document.getElementById("version-chip");
+    function set(v) { if (chip && /^\d+\.\d+\.\d+$/.test(v)) chip.textContent = "v" + v; }
+    fetch("releases.json", { cache: "no-cache" })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+      .then(function (d) { set(d.version); })
+      .catch(function () {
+        return fetch("https://api.github.com/repos/FrancisOtieno-Hub/kite-browser/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
+          .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+          .then(function (rel) { set((rel.tag_name || "").replace(/^v/, "")); });
+      })
+      .catch(function () {});
+  })();
+</script>
 </body>
 </html>

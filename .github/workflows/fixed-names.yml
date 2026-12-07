@@ -5,6 +5,7 @@ name: Add fixed-name installers
 # these names next to the versioned ones that the build produces (Kite_0.1.3_x64-setup.exe ...).
 #
 # - Runs by itself when a release is published (the build leaves it as a draft until you publish it).
+# - Also writes docs/releases.json (version, date, size, SHA-256), which the page shows instead of asking the GitHub API.
 # - Can also be run by hand (Actions > Add fixed-name installers > Run workflow) for an existing tag, e.g. v0.1.3.
 
 on:
@@ -22,10 +23,15 @@ permissions:
 jobs:
   copy:
     runs-on: ubuntu-latest
+    concurrency: fixed-names
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
       - name: Copy the installers under fixed names
         run: |
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::'$TAG' is not a version tag like v0.1.3"; exit 1; fi
@@ -35,3 +41,23 @@ jobs:
           cp dl/*_x64-setup.exe dl/Kite-Setup.exe
           cp dl/*_x64_en-US.msi dl/Kite-Setup.msi
           gh release upload "$TAG" dl/Kite-Setup.exe dl/Kite-Setup.msi --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Update docs/releases.json
+        # The installers are already in place, so a problem here must not turn the release red.
+        continue-on-error: true
+        run: |
+          VER="${TAG#v}"
+          FILE="$(basename dl/*_x64-setup.exe)"
+          SIZE="$(stat -c %s "dl/$FILE")"
+          SHA="$(sha256sum "dl/$FILE" | cut -d' ' -f1)"
+          DATE="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json publishedAt --jq .publishedAt)"
+          # Only the newest release goes in the file: re-running an old tag must not overwrite it.
+          LATEST="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          if [ "$LATEST" != "$TAG" ]; then echo "$TAG is not the latest release ($LATEST): leaving releases.json alone."; exit 0; fi
+          printf '{\n  "version": "%s",\n  "date": "%s",\n  "file": "%s",\n  "size": %s,\n  "sha256": "%s"\n}\n' "$VER" "$DATE" "$FILE" "$SIZE" "$SHA" > docs/releases.json
+          git add docs/releases.json
+          if git diff --cached --quiet; then echo "releases.json is already up to date."; exit 0; fi
+          git config user.name "scotech-release-bot"
+          git config user.email "info@scotech.co.ke"
+          git commit -m "releases.json: $VER"
+          git push origin HEAD:main
