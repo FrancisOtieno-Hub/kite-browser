@@ -1,0 +1,37 @@
+name: Add fixed-name installers
+
+# The website buttons link to releases/latest/download/Kite-Setup.exe and Kite-Setup.msi, which always mean
+# "the newest installer" and download at once. That only works if every release carries files with exactly
+# these names next to the versioned ones that the build produces (Kite_0.1.3_x64-setup.exe ...).
+#
+# - Runs by itself when a release is published (the build leaves it as a draft until you publish it).
+# - Can also be run by hand (Actions > Add fixed-name installers > Run workflow) for an existing tag, e.g. v0.1.3.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, for example v0.1.3"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
+    steps:
+      - name: Copy the installers under fixed names
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::'$TAG' is not a version tag like v0.1.3"; exit 1; fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*_x64-setup.exe' --pattern '*_x64_en-US.msi' --dir dl
+          test "$(ls dl/*_x64-setup.exe | wc -l)" = 1 || { echo "::error::Expected one *_x64-setup.exe on $TAG"; ls dl; exit 1; }
+          test "$(ls dl/*_x64_en-US.msi | wc -l)" = 1 || { echo "::error::Expected one *_x64_en-US.msi on $TAG"; ls dl; exit 1; }
+          cp dl/*_x64-setup.exe dl/Kite-Setup.exe
+          cp dl/*_x64_en-US.msi dl/Kite-Setup.msi
+          gh release upload "$TAG" dl/Kite-Setup.exe dl/Kite-Setup.msi --repo "$GITHUB_REPOSITORY" --clobber
