@@ -367,6 +367,73 @@ h1 .accent { color: var(--amber-dim); }
   margin-bottom: 30px;
 }
 
+/* M-Pesa Till (sits under the sponsor buttons inside the support card) */
+
+.mpesa {
+  margin-top: 34px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+
+.support .mpesa p { margin-bottom: 0; }
+
+.support .mpesa-label {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--amber-dim);
+  margin-bottom: 8px;
+}
+
+.support .mpesa-steps {
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.mpesa-till {
+  display: inline-flex;
+  align-items: stretch;
+  margin: 16px 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: #fff;
+  overflow: hidden;
+}
+
+.mpesa-number {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--text);
+  padding: 12px 20px 10px;
+  border-left: 4px solid var(--amber);
+  user-select: all;
+}
+
+.mpesa-copy {
+  font-family: var(--mono);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text);
+  background: var(--amber-glow);
+  border: none;
+  border-left: 1px solid var(--line);
+  padding: 0 18px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.mpesa-copy:hover { background: var(--amber); }
+.mpesa-copy.is-copied { background: var(--amber); color: #16213a; }
+
+.support .mpesa-name {
+  font-size: 13px;
+  color: var(--text-faint);
+}
+
 /* ---------- Footer ---------- */
 
 footer {
@@ -409,3 +476,7 @@ footer {
 
 .support-inner .btn + .btn { margin-left: 12px; }
 @media (max-width: 480px) { .support-inner .btn + .btn { margin: 12px 0 0; } .support-inner .btn { display: block; } }
+@media (max-width: 480px) {
+  .mpesa-till { display: flex; }
+  .mpesa-number { flex: 1; font-size: 30px; padding: 12px 14px 10px; }
+}
