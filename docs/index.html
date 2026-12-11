@@ -130,6 +130,16 @@
     <p>Kite Browser doesn't sell what you browse. Development is funded by the people who use it — if that's you, a small contribution keeps it airborne.</p>
     <a class="btn btn-primary" href="https://github.com/sponsors/FrancisOtieno-Hub" target="_blank" rel="noopener">Sponsor on GitHub</a>
     <a class="btn btn-ghost" href="https://www.patreon.com/cw/KiteBrowser" target="_blank" rel="noopener">Support on Patreon</a>
+
+    <div class="mpesa" id="mpesa">
+      <p class="mpesa-label">In Kenya? Pay with M-Pesa</p>
+      <p class="mpesa-steps">Lipa na M-PESA <span aria-hidden="true">&rarr;</span> Buy Goods and Services <span aria-hidden="true">&rarr;</span> Till Number</p>
+      <div class="mpesa-till">
+        <span class="mpesa-number" id="till-number">7488524</span>
+        <button type="button" class="mpesa-copy" id="till-copy" aria-label="Copy Till Number 7488524">Copy</button>
+      </div>
+      <p class="mpesa-name">Francis Otieno Ochieng &middot; any amount helps, and thank you.</p>
+    </div>
   </div>
 </section>
 
@@ -146,6 +156,28 @@
 
 <script>
   document.getElementById('year').textContent = new Date().getFullYear();
+
+  // Copy the M-Pesa Till Number with one tap.
+  (function () {
+    var btn = document.getElementById('till-copy');
+    if (!btn) return;
+    var till = document.getElementById('till-number').textContent.trim();
+    function done(ok) {
+      btn.textContent = ok ? 'Copied' : 'Copy failed';
+      btn.classList.toggle('is-copied', ok);
+      setTimeout(function () { btn.textContent = 'Copy'; btn.classList.remove('is-copied'); }, 1800);
+    }
+    btn.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(till).then(function () { done(true); }, function () { done(false); });
+      } else {
+        var t = document.createElement('textarea');
+        t.value = till; document.body.appendChild(t); t.select();
+        try { done(document.execCommand('copy')); } catch (e) { done(false); }
+        document.body.removeChild(t);
+      }
+    });
+  })();
 
   // Safety net: if this was a fresh load/refresh (not an in-page anchor
   // click) and the browser still jumped to a section before the head
