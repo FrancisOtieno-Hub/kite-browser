@@ -1,9 +1,30 @@
 name: Build Kite
 
+# Builds the Windows installers (.exe and .msi) and puts them on a GitHub release.
+#
+# - Runs by itself when you push a version tag (git tag v0.1.4 && git push origin v0.1.4). It then leaves the release as a
+#   DRAFT, so you can look at it and publish it yourself; publishing starts "Add fixed-name installers".
+# - Is also called by the "Release new version" workflow, which makes the tag itself. In that case the release is
+#   published straight away, with your "what's new" notes, and "Add fixed-name installers" is called right after.
+
 on:
   push:
     tags:
       - 'v*'
+  workflow_call:
+    inputs:
+      ref:
+        description: "Tag (or branch) to build"
+        type: string
+        default: ""
+      tag:
+        description: "Release tag to attach the installers to, for example v0.1.4"
+        type: string
+        default: ""
+      notes:
+        description: "What's new (release notes)"
+        type: string
+        default: ""
 
 jobs:
   build:
@@ -14,6 +35,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Check that the version numbers agree with the tag
+        shell: bash
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: python scripts/set-version.py check "${TAG_NAME#v}"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -36,7 +65,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Kite ${{ github.ref_name }}'
-          releaseDraft: true
+          tagName: ${{ inputs.tag || github.ref_name }}
+          releaseName: 'Kite ${{ inputs.tag || github.ref_name }}'
+          releaseBody: ${{ inputs.notes }}
+          # A tag pushed by hand leaves a draft to check first; the one-button release publishes at once.
+          releaseDraft: ${{ inputs.tag == '' }}
           prerelease: false

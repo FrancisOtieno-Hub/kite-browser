@@ -60,6 +60,30 @@ To produce a release build (installers land in `src-tauri/target/release/bundle/
 npm run tauri build
 ```
 
+## Releasing a new version
+
+One button does everything; nothing is edited or uploaded by hand, and it works from a phone browser too.
+
+1. On GitHub open **kite-browser**, go to the **Actions** tab and choose **Release new version** in the list on the left.
+2. Click **Run workflow** and fill in:
+   - **New version**: three numbers with no `v`, higher than the current one (for example `0.1.4`).
+   - **What's new**: the release notes. Optional, but they are shown on the GitHub release.
+3. Click the green **Run workflow** button. The workflow then runs three jobs one after the other:
+   1. **Set the version and make the tag.** It changes the version in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`,
+      `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` (with `scripts/set-version.py`), commits "Version x.y.z" to `main` and creates the
+      tag `vx.y.z`. It stops with an error if the version is not three numbers, is not higher than the current version, or the tag already exists.
+   2. **Build the installers.** It builds the `.exe` and `.msi` on a Windows runner and publishes the GitHub release with your notes.
+      It stops if the tag and the version numbers disagree.
+   3. **Add fixed-name downloads and update the website.** It adds `Kite-Setup.exe` and `Kite-Setup.msi` to the release (the website's
+      download buttons link to these names) and updates `docs/releases.json` with the new version, date, size and checksum, which the website shows.
+
+Do not change the version by hand any more; the workflow does it. If a run fails, fix the problem and run it again with the same version
+(a failure before the tag is made leaves nothing behind).
+
+The older way still works: push a `v*` tag yourself (change the version first with `python3 scripts/set-version.py set X.Y.Z`), check the draft
+release that appears, then publish it. Publishing starts **Add fixed-name installers**. To redo that step for an existing release, run
+**Actions → Add fixed-name installers → Run workflow** and enter the tag.
+
 ## Roadmap
 
 - Cross-platform support (macOS/Linux) — scoping is done; implementation is blocked on access to non-Windows hardware

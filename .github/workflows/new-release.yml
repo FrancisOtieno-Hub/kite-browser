@@ -1,0 +1,80 @@
+name: Release new version
+
+# One button to release from anywhere, including a phone browser (no computer needed):
+#   github.com > kite-browser > Actions > "Release new version" > Run workflow > type the version (for example 0.1.4).
+# It then does everything:
+#   1. changes the version in all the files that carry it, commits, and makes the tag;
+#   2. builds the .exe and .msi installers and publishes the release (with your notes);
+#   3. adds the fixed-name downloads (Kite-Setup.exe, Kite-Setup.msi) and updates docs/releases.json,
+#      which is what the website's download buttons and version label use.
+# The older way (push a v* tag yourself, then publish the draft release) still works too.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New version, three numbers like 0.1.4 (no v)"
+        required: true
+      notes:
+        description: "What's new (shown on the release). Optional."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency: new-release
+
+jobs:
+  prepare:
+    name: Set the version and make the tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Change the version, commit and tag
+        id: bump
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$VERSION' is not a version like 0.1.4 (three numbers, no v)"; exit 1
+          fi
+          TAG="v$VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::The tag $TAG already exists. Choose a higher version."; exit 1
+          fi
+          CURRENT="$(python3 scripts/set-version.py show)"
+          if [ "$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -1)" != "$VERSION" ] || [ "$CURRENT" = "$VERSION" ]; then
+            echo "::error::$VERSION is not higher than the current version $CURRENT."; exit 1
+          fi
+          python3 scripts/set-version.py set "$VERSION"
+          git config user.name "scotech-release-bot"
+          git config user.email "info@scotech.co.ke"
+          git commit -am "Version $VERSION"
+          git tag "$TAG"
+          git push origin HEAD:main "$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build the installers
+    needs: prepare
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.prepare.outputs.tag }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      notes: ${{ inputs.notes }}
+
+  website:
+    name: Add fixed-name downloads and update the website
+    needs: [prepare, build]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/fixed-names.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
