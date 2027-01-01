@@ -41,6 +41,10 @@ zeroize = "1"
 # (ext_import.rs). Pure-Rust deflate only - no native zlib to build.
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+[dev-dependencies]
+# url_glob's tests check the generated patterns with a real regex engine.
+regex = "1"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
   "Win32_Foundation",

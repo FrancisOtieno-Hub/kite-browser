@@ -1,0 +1,38 @@
+name: Check
+
+# Compiles and tests the Windows build on every pull request, so that
+# Windows-only code is checked before it reaches main. Builds no installer and
+# publishes nothing.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Create any missing permission files
+        run: node scripts/sync-permissions.mjs
+
+      - name: Compile the app
+        working-directory: src-tauri
+        run: cargo build
+
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test

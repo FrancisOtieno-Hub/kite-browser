@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-bookmarks-file"
+description = "Enables the import_bookmarks_file command without any pre-configured scope."
+commands.allow = ["import_bookmarks_file"]
+
+[[permission]]
+identifier = "deny-import-bookmarks-file"
+description = "Denies the import_bookmarks_file command without any pre-configured scope."
+commands.deny = ["import_bookmarks_file"]

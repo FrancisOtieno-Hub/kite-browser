@@ -1638,3 +1638,94 @@ body.private-active .shield-badge.site-off {
   cursor: pointer;
   color: var(--muted);
 }
+
+/* Tab right-click menu: two columns so it fits inside the 124px chrome. */
+.new-tab-menu.tab-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(130px, auto));
+}
+
+.tab-muted-badge {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
+.bookmark-import {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+}
+
+.bookmark-import-label,
+.bookmark-import-status {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Address bar suggestions. The list hangs below the input, over the
+   bookmarks bar and into the room Rust makes by moving the page down. */
+.address-form {
+  position: relative;
+}
+
+.address-suggestions {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 900;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: #fff;
+  border: 1px solid var(--toolbar-border);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(22, 33, 58, 0.18);
+}
+
+.address-suggestions[hidden] {
+  display: none;
+}
+
+.address-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.address-suggestion:hover,
+.address-suggestion.selected {
+  background: var(--btn-hover);
+}
+
+.address-suggestion-title,
+.address-suggestion-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.address-suggestion-title {
+  flex: 0 1 auto;
+  max-width: 55%;
+}
+
+.address-suggestion-url {
+  flex: 1 1 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.address-suggestion-star {
+  color: var(--accent);
+}
