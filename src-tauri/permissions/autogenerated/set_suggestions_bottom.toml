@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-suggestions-bottom"
+description = "Enables the set_suggestions_bottom command without any pre-configured scope."
+commands.allow = ["set_suggestions_bottom"]
+
+[[permission]]
+identifier = "deny-set-suggestions-bottom"
+description = "Denies the set_suggestions_bottom command without any pre-configured scope."
+commands.deny = ["set_suggestions_bottom"]

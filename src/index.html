@@ -50,7 +50,12 @@
           title="Focus address bar (Ctrl+L)"
           autocomplete="off"
           spellcheck="false"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="address-suggestions"
         />
+        <ul class="address-suggestions" id="address-suggestions" role="listbox" hidden></ul>
       </form>
 
       <div class="zoom-controls" id="zoom-controls">
@@ -165,6 +170,12 @@
       </div>
 
       <div class="library-view" id="bookmarks-view">
+        <div class="bookmark-import">
+          <span class="bookmark-import-label">Import from</span>
+          <span id="bookmark-import-buttons"></span>
+          <button type="button" class="library-item-action" id="bookmark-import-file">HTML file…</button>
+          <span class="bookmark-import-status" id="bookmark-import-status" role="status"></span>
+        </div>
         <ul class="library-list" id="bookmarks-list"></ul>
         <p class="library-empty" id="bookmarks-empty">No bookmarks yet.</p>
       </div>

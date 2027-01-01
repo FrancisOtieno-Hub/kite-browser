@@ -310,6 +310,15 @@ const PERMISSION_ICON_LOCATION_SVG =
 const PERMISSION_ICON_NOTIFICATIONS_SVG =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9'/%3E%3Cpath d='M13.73 21a2 2 0 0 1-3.46 0'/%3E%3C/svg%3E";
 
+const MUTED_BADGE_SVG =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237a8299' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='11 5 6 9 2 9 2 15 6 15 11 19 11 5'/%3E%3Cline x1='23' y1='9' x2='17' y2='15'/%3E%3Cline x1='17' y1='9' x2='23' y2='15'/%3E%3C/svg%3E";
+
+function setTabMuted(label, muted) {
+  invoke("set_tab_muted", { label, muted }).catch((err) =>
+    console.error("[kite] set_tab_muted failed:", err)
+  );
+}
+
 function renderTabs(tabs, active) {
   activeLabel = active;
   const activeTab = tabs.find((t) => t.label === active);
@@ -401,6 +410,19 @@ function renderTabs(tabs, active) {
       el.appendChild(badge);
     }
 
+    if (tab.muted) {
+      const badge = document.createElement("img");
+      badge.className = "tab-muted-badge";
+      badge.src = MUTED_BADGE_SVG;
+      badge.alt = "Muted";
+      badge.title = "Muted - click to unmute";
+      badge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setTabMuted(tab.label, false);
+      });
+      el.appendChild(badge);
+    }
+
     const title = document.createElement("span");
     title.className = "tab-title";
     title.textContent = tab.title || "New Tab";
@@ -471,7 +493,27 @@ function openTabContextMenu(e, tab) {
   closeTabContextMenu();
 
   const menu = document.createElement("div");
-  menu.className = "new-tab-menu";
+  // "tab-menu" is the compact two-column variant: in top-bar mode the
+  // chrome webview is only 124px tall, too short for four stacked items.
+  menu.className = "new-tab-menu tab-menu";
+
+  const addItem = (text, action) => {
+    const item = document.createElement("button");
+    item.className = "new-tab-menu-item";
+    item.textContent = text;
+    item.addEventListener("click", () => {
+      closeTabContextMenu();
+      action();
+    });
+    menu.appendChild(item);
+  };
+
+  addItem("Duplicate Tab", () =>
+    invoke("duplicate_tab", { label: tab.label }).catch((err) =>
+      console.error("[kite] duplicate_tab failed:", err)
+    )
+  );
+  addItem(tab.muted ? "Unmute Tab" : "Mute Tab", () => setTabMuted(tab.label, !tab.muted));
 
   // Suspending the tab you're currently looking at doesn't make sense
   // (there'd be nothing left on screen), and an already-sleeping tab has
@@ -605,13 +647,128 @@ newTabBtn.addEventListener("contextmenu", (e) => {
 // bubbles anything here. report_content_click (invoked from
 // context_menu.js on every content-tab mousedown) closes that gap.
 listen("content-clicked", () => {
+  closeSuggestions();
   closeNewTabMenu();
   closeTabContextMenu();
 }).then(() => console.log("[kite] listening for content-clicked"))
   .catch((err) => console.error("[kite] failed to listen content-clicked:", err));
 
+// --- Address bar suggestions (from bookmarks and history) ---
+
+const suggestionList = document.getElementById("address-suggestions");
+let suggestions = [];
+let suggestionIndex = -1; // -1: nothing highlighted, Enter uses the typed text
+let typedAddress = "";
+let suggestionRequest = 0; // bumped to discard answers that arrive late
+
+function closeSuggestions() {
+  suggestionRequest++;
+  if (suggestionList.hidden) return;
+  suggestionList.hidden = true;
+  addressInput.setAttribute("aria-expanded", "false");
+  suggestions = [];
+  suggestionIndex = -1;
+  invoke("set_suggestions_bottom", { bottom: null }).catch((err) =>
+    console.error("[kite] set_suggestions_bottom failed:", err)
+  );
+}
+
+function openAddress(url) {
+  closeSuggestions();
+  invoke("navigate", { url }).catch((err) => console.error("[kite] navigate failed:", err));
+  addressInput.value = url;
+  addressInput.blur();
+}
+
+function renderSuggestions(found) {
+  suggestions = found;
+  suggestionIndex = -1;
+  suggestionList.replaceChildren(
+    ...found.map((suggestion) => {
+      const item = document.createElement("li");
+      item.className = "address-suggestion";
+      item.setAttribute("role", "option");
+      item.appendChild(makeFaviconImg(suggestion.favicon, "library-item-favicon"));
+
+      const title = document.createElement("span");
+      title.className = "address-suggestion-title";
+      title.textContent = suggestion.title || suggestion.url;
+      item.appendChild(title);
+
+      const url = document.createElement("span");
+      url.className = "address-suggestion-url";
+      url.textContent = suggestion.url;
+      item.appendChild(url);
+
+      if (suggestion.bookmarked) {
+        const star = document.createElement("span");
+        star.className = "address-suggestion-star";
+        star.textContent = "\u2605";
+        star.title = "Bookmarked";
+        item.appendChild(star);
+      }
+
+      // mousedown rather than click: keeps focus in the input, whose blur
+      // would otherwise remove the list before a click could land.
+      item.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        if (e.button === 0) openAddress(suggestion.url);
+      });
+      return item;
+    })
+  );
+  suggestionList.hidden = false;
+  addressInput.setAttribute("aria-expanded", "true");
+  const bottom = Math.ceil(suggestionList.getBoundingClientRect().bottom) + 8;
+  invoke("set_suggestions_bottom", { bottom }).catch((err) =>
+    console.error("[kite] set_suggestions_bottom failed:", err)
+  );
+}
+
+function highlightSuggestion(index) {
+  suggestionIndex = index;
+  [...suggestionList.children].forEach((item, i) => {
+    item.classList.toggle("selected", i === index);
+    item.setAttribute("aria-selected", String(i === index));
+  });
+  addressInput.value = index < 0 ? typedAddress : suggestions[index].url;
+}
+
+addressInput.addEventListener("input", () => {
+  typedAddress = addressInput.value;
+  const request = ++suggestionRequest;
+  invoke("suggest_addresses", { query: typedAddress })
+    .then((found) => {
+      if (request !== suggestionRequest) return;
+      if (found.length) renderSuggestions(found);
+      else closeSuggestions();
+    })
+    .catch((err) => console.error("[kite] suggest_addresses failed:", err));
+});
+
+addressInput.addEventListener("keydown", (e) => {
+  if (suggestionList.hidden || e.isComposing) return;
+  const count = suggestions.length;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    // Cycles through the items and back to the typed text (-1).
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    highlightSuggestion(((suggestionIndex + 1 + step + count + 1) % (count + 1)) - 1);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    addressInput.value = typedAddress;
+    closeSuggestions();
+  }
+});
+
+addressInput.addEventListener("blur", closeSuggestions);
+// Clicking into the page moves focus to another webview, which doesn't
+// always blur the input itself.
+window.addEventListener("blur", closeSuggestions);
+
 addressForm.addEventListener("submit", (e) => {
   e.preventDefault();
+  closeSuggestions();
   console.log("[kite] address form submitted");
   const value = addressInput.value.trim();
   if (!value) return;
@@ -1022,6 +1179,53 @@ function loadHistory() {
     })
     .catch((err) => console.error("[kite] get_history failed:", err));
 }
+
+const bookmarkImportButtons = document.getElementById("bookmark-import-buttons");
+const bookmarkImportFile = document.getElementById("bookmark-import-file");
+const bookmarkImportStatus = document.getElementById("bookmark-import-status");
+
+function runBookmarkImport(command, args) {
+  bookmarkImportStatus.textContent = "Importing\u2026";
+  invoke(command, args)
+    .then((result) => {
+      if (!result) {
+        bookmarkImportStatus.textContent = ""; // file dialog cancelled
+        return;
+      }
+      const skipped = result.found - result.added;
+      bookmarkImportStatus.textContent =
+        `Added ${result.added} bookmark${result.added === 1 ? "" : "s"}` +
+        (skipped > 0 ? `, skipped ${skipped} already saved` : "");
+      return refreshBookmarkedUrls().then(loadBookmarks);
+    })
+    .catch((err) => {
+      console.error(`[kite] ${command} failed:`, err);
+      bookmarkImportStatus.textContent = `Import failed: ${err}`;
+    });
+}
+
+bookmarkImportFile.addEventListener("click", () => runBookmarkImport("import_bookmarks_file"));
+
+// Only offers browsers that actually have bookmarks on this PC.
+function loadBookmarkSources() {
+  invoke("list_bookmark_sources")
+    .then((browsers) => {
+      bookmarkImportButtons.replaceChildren(
+        ...browsers.map((browser) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "library-item-action";
+          button.textContent = browser;
+          button.addEventListener("click", () =>
+            runBookmarkImport("import_browser_bookmarks", { browser })
+          );
+          return button;
+        })
+      );
+    })
+    .catch((err) => console.error("[kite] list_bookmark_sources failed:", err));
+}
+loadBookmarkSources();
 
 function loadBookmarks() {
   invoke("get_bookmarks")
@@ -2320,6 +2524,8 @@ listen("library-closed", () => {
 // Tab bar reflects whatever Rust says the current tab list/active tab is.
 listen("tabs-changed", (event) => {
   console.log("[kite] tabs-changed event received:", event.payload);
+  // A shortcut can switch tabs while the address bar still has focus.
+  if (event.payload.active !== activeLabel) closeSuggestions();
   renderTabs(event.payload.tabs, event.payload.active);
 }).then(() => console.log("[kite] listening for tabs-changed"))
   .catch((err) => console.error("[kite] failed to listen tabs-changed:", err));

@@ -50,8 +50,10 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use url::Url;
 
+mod bookmark_import;
 mod ext_import;
 mod fdm;
+mod suggest;
 mod url_glob;
 use url_glob::glob_to_regex;
 
@@ -172,6 +174,11 @@ struct TabInfo {
     // guard against suspending the one tab actually on screen.
     #[serde(default)]
     suspended: bool,
+    // True while the person has muted this tab (see set_tab_muted). Muting
+    // lives on the WebView2 object itself, so every path that swaps a tab
+    // onto a fresh webview has to carry this over and re-apply it.
+    #[serde(default)]
+    muted: bool,
 }
 
 struct TabState {
@@ -2435,6 +2442,93 @@ fn get_bookmarks(webview: tauri::Webview, app: tauri::AppHandle) -> Result<Vec<B
         .collect())
 }
 
+// Browsers installed on this PC that have bookmarks Kite can read.
+#[tauri::command]
+fn list_bookmark_sources(webview: tauri::Webview) -> Result<Vec<String>, String> {
+    require_chrome(&webview)?;
+    Ok(ext_import::ScanRoots::from_env()
+        .chromium
+        .into_iter()
+        .filter(|(_, dir)| !bookmark_import::chromium_profile_files(dir).is_empty())
+        .map(|(name, _)| name)
+        .collect())
+}
+
+#[derive(Serialize)]
+struct BookmarkImportResult {
+    found: usize,
+    added: usize,
+}
+
+// Adds whatever isn't bookmarked already (matched by address).
+fn add_imported_bookmarks(app: &tauri::AppHandle, incoming: Vec<bookmark_import::Imported>) -> BookmarkImportResult {
+    let found = incoming.len();
+    let added = {
+        let state = app.state::<SharedAppData>();
+        let mut st = state.lock_recover();
+        let mut known: std::collections::HashSet<String> =
+            st.data.bookmarks.iter().map(|b| b.url.clone()).collect();
+        let before = st.data.bookmarks.len();
+        for item in incoming {
+            if known.insert(item.url.clone()) {
+                st.data.bookmarks.push(Bookmark { url: item.url, title: item.title });
+            }
+        }
+        st.data.bookmarks.len() - before
+    };
+    if added > 0 {
+        save_persisted_data(app);
+    }
+    BookmarkImportResult { found, added }
+}
+
+// Takes a browser's name rather than a path, so the only files this can
+// ever read are those browsers' own bookmark files.
+#[tauri::command]
+async fn import_browser_bookmarks(
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
+    browser: String,
+) -> Result<BookmarkImportResult, String> {
+    require_chrome(&webview)?;
+    let (_, dir) = ext_import::ScanRoots::from_env()
+        .chromium
+        .into_iter()
+        .find(|(name, _)| *name == browser)
+        .ok_or("unknown browser")?;
+    let mut incoming = Vec::new();
+    for file in bookmark_import::chromium_profile_files(&dir) {
+        incoming.extend(bookmark_import::parse_chromium(&bookmark_import::read_text(&file)?)?);
+    }
+    Ok(add_imported_bookmarks(&app, incoming))
+}
+
+// async so the blocking dialog call stays off the UI thread. Returns None
+// if the person cancels.
+#[tauri::command]
+async fn import_bookmarks_file(
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
+) -> Result<Option<BookmarkImportResult>, String> {
+    require_chrome(&webview)?;
+    use tauri_plugin_dialog::DialogExt;
+
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .add_filter("Bookmarks file", &["html", "htm"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let incoming = bookmark_import::parse_html(&bookmark_import::read_text(&path)?);
+    if incoming.is_empty() {
+        return Err("no web bookmarks found in that file".to_string());
+    }
+    Ok(Some(add_imported_bookmarks(&app, incoming)))
+}
+
 #[tauri::command]
 fn get_downloads(webview: tauri::Webview, app: tauri::AppHandle) -> Result<Vec<DownloadEntry>, String> {
     require_chrome(&webview)?;
@@ -3651,6 +3745,97 @@ fn restore_normal_layout(app: &tauri::AppHandle, win_w: f64, win_h: f64, active:
     Ok(())
 }
 
+const SUGGESTION_LIMIT: usize = 6;
+
+#[derive(Serialize)]
+struct SuggestionView {
+    url: String,
+    title: String,
+    bookmarked: bool,
+    favicon: Option<String>,
+}
+
+#[tauri::command]
+fn suggest_addresses(
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
+    query: String,
+) -> Result<Vec<SuggestionView>, String> {
+    require_chrome(&webview)?;
+    let state = app.state::<SharedAppData>();
+    let st = state.lock_recover();
+    let found = suggest::rank(
+        st.data.history.iter().map(|h| (h.url.as_str(), h.title.as_str(), h.visited_at)),
+        st.data.bookmarks.iter().map(|b| (b.url.as_str(), b.title.as_str())),
+        &query,
+        SUGGESTION_LIMIT,
+    );
+    Ok(found
+        .into_iter()
+        .map(|s| SuggestionView {
+            favicon: st.data.favicons.get(&s.url).cloned(),
+            url: s.url,
+            title: s.title,
+            bookmarked: s.bookmarked,
+        })
+        .collect())
+}
+
+// Page webviews are drawn on top of chrome, so the suggestion list can't
+// float over the page: the page is moved down to make room while the list is
+// open. `bottom` is the list's lower edge in chrome's own CSS pixels, or
+// None to put everything back.
+#[tauri::command]
+fn set_suggestions_bottom(
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
+    bottom: Option<f64>,
+) -> Result<(), String> {
+    require_chrome(&webview)?;
+    let (active, win_w, win_h, covered) = {
+        let state = app.state::<SharedTabState>();
+        let st = state.lock_recover();
+        (
+            st.active.clone(),
+            st.window_size.0,
+            st.window_size.1,
+            // Chrome already fills the window and the page is parked.
+            st.library_tab.as_deref() == Some(st.active.as_str())
+                || st.tab_search_open
+                || st.permission_prompt_open,
+        )
+    };
+    if covered {
+        return Ok(());
+    }
+
+    restore_normal_layout(&app, win_w, win_h, &active)?;
+    let Some(bottom) = bottom else {
+        return Ok(());
+    };
+
+    let (position, sidebar_width) = tab_bar_layout(&app);
+    let top = visible_position(&position, sidebar_width);
+    let size = content_size(win_w, win_h, &position, sidebar_width);
+    let push = (bottom - top.y).clamp(0.0, size.height);
+    if position != "left" {
+        if let Some(chrome) = app.get_webview(MAIN_WEBVIEW_LABEL) {
+            chrome
+                .set_size(LogicalSize::new(win_w, CHROME_HEIGHT + push))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(content_webview) = app.get_webview(&active) {
+        content_webview
+            .set_position(LogicalPosition::new(top.x, top.y + push))
+            .map_err(|e| e.to_string())?;
+        content_webview
+            .set_size(LogicalSize::new(size.width, size.height - push))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn search_url_for(engine: &str, query: &str) -> String {
     let q = urlencode(query);
     match engine {
@@ -4298,6 +4483,7 @@ fn create_tab_webview(app: &tauri::AppHandle, url: &str, private: bool) -> Resul
             blocked_count: 0,
             site_allowlisted: false,
             suspended: false,
+            muted: false,
         });
     }
 
@@ -4419,11 +4605,11 @@ fn activate_tab(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
 // same as go_home - this builds a fresh webview at CRASHED_ASSET_MARKER
 // and splices it into the old tab's spot, closing the old one after.
 fn show_crashed_page(app: &tauri::AppHandle, old_label: &str) {
-    let (real_url, real_title, real_is_private) = {
+    let (real_url, real_title, real_is_private, was_muted) = {
         let state = app.state::<SharedTabState>();
         let st = state.lock_recover();
         match st.tabs.iter().find(|t| t.label == old_label) {
-            Some(t) => (t.url.clone(), t.title.clone(), t.is_private),
+            Some(t) => (t.url.clone(), t.title.clone(), t.is_private, t.muted),
             None => return, // tab was already closed
         }
     };
@@ -4457,6 +4643,10 @@ fn show_crashed_page(app: &tauri::AppHandle, old_label: &str) {
 
     if let Some(old_webview) = app.get_webview(old_label) {
         let _ = old_webview.close();
+    }
+
+    if was_muted {
+        apply_tab_muted(app, &new_label, true);
     }
 
     if was_active {
@@ -4494,7 +4684,7 @@ fn show_crashed_page(app: &tauri::AppHandle, old_label: &str) {
 // comment), so create_tab_webview below loads that real address fresh
 // rather than resuming into another dead page.
 fn resume_tab(app: &tauri::AppHandle, old_label: &str) -> Result<String, String> {
-    let (real_url, real_title, real_is_private) = {
+    let (real_url, real_title, real_is_private, was_muted) = {
         let state = app.state::<SharedTabState>();
         let st = state.lock_recover();
         let Some(tab) = st.tabs.iter().find(|t| t.label == old_label) else {
@@ -4510,7 +4700,7 @@ fn resume_tab(app: &tauri::AppHandle, old_label: &str) -> Result<String, String>
             // change either, so the caller can keep using it as-is.
             return Ok(old_label.to_string());
         }
-        (tab.url.clone(), tab.title.clone(), tab.is_private)
+        (tab.url.clone(), tab.title.clone(), tab.is_private, tab.muted)
     };
 
     let new_label = create_tab_webview(app, &real_url, real_is_private)?;
@@ -4544,6 +4734,10 @@ fn resume_tab(app: &tauri::AppHandle, old_label: &str) -> Result<String, String>
     // ever reached for a tab whose webview somehow still exists.
     if let Some(old_webview) = app.get_webview(old_label) {
         let _ = old_webview.close();
+    }
+
+    if was_muted {
+        apply_tab_muted(app, &new_label, true);
     }
 
     // Deliberately doesn't call activate_tab itself (an earlier version
@@ -6121,16 +6315,15 @@ async fn open_link_in_new_tab(webview: tauri::Webview, app: tauri::AppHandle, hr
 async fn go_home(webview: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
     require_chrome(&webview)?;
 
-    let (old_label, is_private) = {
+    let (old_label, is_private, was_muted) = {
         let state = app.state::<SharedTabState>();
         let st = state.lock_recover();
-        let is_private = st
-            .tabs
-            .iter()
-            .find(|t| t.label == st.active)
-            .map(|t| t.is_private)
-            .unwrap_or(false);
-        (st.active.clone(), is_private)
+        let tab = st.tabs.iter().find(|t| t.label == st.active);
+        (
+            st.active.clone(),
+            tab.map(|t| t.is_private).unwrap_or(false),
+            tab.map(|t| t.muted).unwrap_or(false),
+        )
     };
     if old_label.is_empty() {
         return Err("no active tab".to_string());
@@ -6158,9 +6351,113 @@ async fn go_home(webview: tauri::Webview, app: tauri::AppHandle) -> Result<(), S
         let _ = old_webview.close();
     }
 
+    if was_muted {
+        apply_tab_muted(&app, &new_label, true);
+    }
+
     activate_tab(&app, &new_label)?;
     emit_tabs_changed(&app);
     emit_active_url(&app);
+    Ok(())
+}
+
+// Opens a second copy of a tab right beside the original. It is a fresh
+// load of the same address (back/forward history is not copied), and it
+// keeps the original's private and muted settings.
+#[tauri::command]
+async fn duplicate_tab(webview: tauri::Webview, app: tauri::AppHandle, label: String) -> Result<String, String> {
+    require_chrome(&webview)?;
+
+    let (url, is_private, muted) = {
+        let state = app.state::<SharedTabState>();
+        let st = state.lock_recover();
+        let tab = st.tabs.iter().find(|t| t.label == label).ok_or("no such tab")?;
+        (tab.url.clone(), tab.is_private, tab.muted)
+    };
+
+    let new_label = create_tab_webview(&app, &url, is_private)?;
+    {
+        let state = app.state::<SharedTabState>();
+        let mut st = state.lock_recover();
+        move_tab_after(&mut st.tabs, &new_label, &label);
+    }
+    if muted {
+        apply_tab_muted(&app, &new_label, true);
+    }
+
+    activate_tab(&app, &new_label)?;
+    emit_tabs_changed(&app);
+    emit_active_url(&app);
+    Ok(new_label)
+}
+
+// Moves the tab labelled `label` to sit directly after `after`. Leaves the
+// list alone if either one is gone.
+fn move_tab_after(tabs: &mut Vec<TabInfo>, label: &str, after: &str) {
+    let Some(from) = tabs.iter().position(|t| t.label == label) else {
+        return;
+    };
+    if !tabs.iter().any(|t| t.label == after) {
+        return;
+    }
+    let tab = tabs.remove(from);
+    let to = tabs.iter().position(|t| t.label == after).map_or(tabs.len(), |i| i + 1);
+    tabs.insert(to, tab);
+}
+
+// Records whether a tab is muted and applies it to its webview. A sleeping
+// tab has no webview; resume_tab re-applies the flag when it wakes.
+fn apply_tab_muted(app: &tauri::AppHandle, label: &str, muted: bool) {
+    {
+        let state = app.state::<SharedTabState>();
+        let mut st = state.lock_recover();
+        if let Some(tab) = st.tabs.iter_mut().find(|t| t.label == label) {
+            tab.muted = muted;
+        }
+    }
+    #[cfg(windows)]
+    if let Some(content_webview) = app.get_webview(label) {
+        set_webview_muted(&content_webview, muted);
+    }
+}
+
+#[cfg(windows)]
+fn set_webview_muted(webview: &tauri::Webview, muted: bool) {
+    let _ = webview.with_webview(move |platform_webview| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+        use windows::core::Interface;
+
+        let controller = platform_webview.controller();
+        let core = match unsafe { controller.CoreWebView2() } {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[kite] set_webview_muted: couldn't get CoreWebView2: {e:?}");
+                return;
+            }
+        };
+        let core8: ICoreWebView2_8 = match core.cast() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[kite] set_webview_muted: couldn't get ICoreWebView2_8: {e:?}");
+                return;
+            }
+        };
+        if let Err(e) = unsafe { core8.SetIsMuted(muted) } {
+            eprintln!("[kite] set_webview_muted failed: {e:?}");
+        }
+    });
+}
+
+#[tauri::command]
+fn set_tab_muted(
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
+    label: String,
+    muted: bool,
+) -> Result<(), String> {
+    require_chrome(&webview)?;
+    apply_tab_muted(&app, &label, muted);
+    emit_tabs_changed(&app);
     Ok(())
 }
 
@@ -7425,6 +7722,10 @@ fn main() {
             open_link_in_new_tab,
             switch_tab,
             suspend_tab,
+            duplicate_tab,
+            set_tab_muted,
+            suggest_addresses,
+            set_suggestions_bottom,
             close_tab,
             reopen_closed_tab,
             activate_tab_at,
@@ -7433,6 +7734,9 @@ fn main() {
             clear_history,
             remove_history_entry,
             get_bookmarks,
+            list_bookmark_sources,
+            import_browser_bookmarks,
+            import_bookmarks_file,
             get_downloads,
             open_download,
             show_download_in_folder,
@@ -7743,4 +8047,46 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Kite");
+}
+
+#[cfg(test)]
+mod tab_order_tests {
+    use super::*;
+
+    fn tabs(labels: &[&str]) -> Vec<TabInfo> {
+        labels
+            .iter()
+            .map(|l| TabInfo {
+                label: l.to_string(),
+                title: String::new(),
+                url: String::new(),
+                zoom: 1.0,
+                crashed: false,
+                favicon: None,
+                is_private: false,
+                blocked_count: 0,
+                site_allowlisted: false,
+                suspended: false,
+                muted: false,
+            })
+            .collect()
+    }
+
+    fn order(t: &[TabInfo]) -> Vec<&str> {
+        t.iter().map(|t| t.label.as_str()).collect()
+    }
+
+    #[test]
+    fn duplicate_lands_beside_the_original() {
+        let mut t = tabs(&["a", "b", "c", "copy"]);
+        move_tab_after(&mut t, "copy", "a");
+        assert_eq!(order(&t), ["a", "copy", "b", "c"]);
+    }
+
+    #[test]
+    fn missing_original_leaves_the_order_alone() {
+        let mut t = tabs(&["a", "copy"]);
+        move_tab_after(&mut t, "copy", "gone");
+        assert_eq!(order(&t), ["a", "copy"]);
+    }
 }

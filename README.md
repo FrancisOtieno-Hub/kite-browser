@@ -12,9 +12,12 @@ Built with [Tauri v2](https://tauri.app) (Rust backend + HTML/CSS/JS chrome), re
 
 - **Tabs** — create, switch, close, back/forward/reload, session restore
 - **Vertical tabs** — move the tab list into a resizable sidebar instead of the top bar, toggled from Settings, with a drag handle to resize it
+- **Duplicate and mute tabs** — right-click a tab; a muted tab shows a speaker icon you can click to unmute
 - **Tab search** (Ctrl+K) — a command-palette-style overlay for jumping straight to any open tab by title or URL
 - **Tab suspension** — idle background tabs are put to sleep to free up memory, and wake automatically the moment you switch back
 - **History & bookmarks** — JSON-persisted, with a library panel UI
+- **Address bar suggestions** — matching bookmarks and history as you type (arrow keys to choose, Enter to open). They come only from your own machine; nothing you type is sent anywhere for suggestions
+- **Bookmark import** (Bookmarks panel) — bring bookmarks over from Chrome, Edge, Brave, Vivaldi or Chromium, or from an exported bookmarks HTML file (Firefox and others). Folders are flattened into one list
 - **Homepage** (`kite://home`) — search bar, photo background, persistent bookmarks bar
 - **Content blocking** — a 97,000+ domain blocklist, refreshable, with per-site allow toggle
 - **Extensions** (`kite://settings` → Extensions) — seven built-in, opt-in extensions: Dark Mode, Cosmetic Ad Blocking, SponsorBlock, YouTube Video Ad Blocking, Volume Booster (up to 500%, per-origin), Reader Mode, and Vimium-style Keyboard Navigation. Nothing runs until you enable it.
